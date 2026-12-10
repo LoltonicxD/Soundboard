@@ -1,5 +1,5 @@
 #pragma once
-// Bibliothèque de sons, mixeur et sorties audio.
+// Bibliothèque de sons, mixeur, sorties audio, réglages.
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -41,7 +41,7 @@ public:
     }
     void stopSound(const Sound* s) {
         std::lock_guard<std::mutex> l(m_);
-        for (size_t i = v_.size(); i-- > 0;) if (v_[i].s.get() == s) v_.erase(v_.begin() + i);
+        for (size_t i = v_.size(); i-- > 0;) if (v_[i].s.get() == s) v_.erase(v_.begin() + (long)i);
     }
     void stopAll() {
         std::lock_guard<std::mutex> l(m_);
@@ -63,7 +63,7 @@ public:
             const int16_t* p = v.s->pcm.data() + v.pos;
             for (size_t k = 0; k < n; ++k) acc_[k] += p[k] * g;
             v.pos += n;
-            if (v.pos >= total) v_.erase(v_.begin() + i);
+            if (v.pos >= total) v_.erase(v_.begin() + (long)i);
         }
         const float mv = master.load();
         for (size_t k = 0; k < frames * 2; ++k) {
@@ -119,6 +119,7 @@ public:
         if (be_) { be_->close(); be_.reset(); }
         mixer.stopAll();
     }
+    void clearError() { std::lock_guard<std::mutex> l(em_); error_.clear(); }
 };
 
 inline std::string jstr(const std::string& s) {
@@ -144,7 +145,6 @@ inline std::string sanitizeName(const std::string& in) {
         bool ok = std::isalnum(c) || c >= 0x80 || c == ' ' || c == '_' || c == '-' || c == '(' || c == ')' || c == '.';
         o += ok ? (char)c : '_';
     }
-    // pas de point/espace en tête ou fin, pas de ".." résiduel
     while (!o.empty() && (o.front() == '.' || o.front() == ' ')) o.erase(o.begin());
     while (!o.empty() && (o.back() == '.' || o.back() == ' ')) o.pop_back();
     size_t p;
@@ -153,21 +153,51 @@ inline std::string sanitizeName(const std::string& in) {
     return o;
 }
 
+// Raccourci clavier global : mods = combinaison de MOD_ALT(1) MOD_CONTROL(2) MOD_SHIFT(4), vk = touche virtuelle.
+struct Hotkey {
+    unsigned mods = 0, vk = 0;
+    bool valid() const { return vk != 0; }
+};
+struct SoundInfo {
+    std::string name;
+    double seconds = 0;
+    float volume = 1.f;
+    bool playing = false;
+    Hotkey hk;
+};
+struct Settings {
+    std::string outDev, monDev, outErr, monErr;
+    float outVol = 1.f, monVol = 1.f;
+    bool outRunning = false, monRunning = false;
+    Hotkey stopHk;
+};
+
 class Engine {
     fs::path base_, dir_;
     std::mutex m_;
     std::map<std::string, std::shared_ptr<Sound>> sounds_;
     std::map<std::string, float> gains_;
+    std::map<std::string, Hotkey> hotkeys_;
+    Hotkey stopHk_;
     Output out_{"output"}, mon_{"monitor"};
     std::string outDev_, monDev_;
     float outVol_ = 1.f, monVol_ = 1.f;
 
     static float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
 
+    static std::string hkStr(const Hotkey& h) { return std::to_string(h.mods) + "," + std::to_string(h.vk); }
+    static bool hkParse(const std::string& s, Hotkey& h) {
+        size_t c = s.find(',');
+        if (c == std::string::npos) return false;
+        try { h.mods = (unsigned)std::stoul(s.substr(0, c)); h.vk = (unsigned)std::stoul(s.substr(c + 1)); } catch (...) { return false; }
+        return h.vk != 0;
+    }
     void saveConfigLocked() {
         std::ofstream f(base_ / "soundboard.cfg", std::ios::trunc);
         f << "output=" << outDev_ << "\nmonitor=" << monDev_ << "\nvolume=" << outVol_ << "\nmonvolume=" << monVol_ << "\n";
+        if (stopHk_.valid()) f << "hkstop=" << hkStr(stopHk_) << "\n";
         for (auto& g : gains_) f << "sv." << g.first << "=" << g.second << "\n";
+        for (auto& h : hotkeys_) if (h.second.valid()) f << "hk." << h.first << "=" << hkStr(h.second) << "\n";
     }
     void loadConfig() {
         std::ifstream f(base_ / "soundboard.cfg");
@@ -182,7 +212,9 @@ class Engine {
                 else if (k == "monitor") monDev_ = v;
                 else if (k == "volume") outVol_ = clampf(std::stof(v), 0.f, 2.f);
                 else if (k == "monvolume") monVol_ = clampf(std::stof(v), 0.f, 2.f);
+                else if (k == "hkstop") hkParse(v, stopHk_);
                 else if (k.rfind("sv.", 0) == 0) gains_[k.substr(3)] = clampf(std::stof(v), 0.f, 2.f);
+                else if (k.rfind("hk.", 0) == 0) { Hotkey h; if (hkParse(v, h)) hotkeys_[k.substr(3)] = h; }
             } catch (...) {}
         }
     }
@@ -190,7 +222,7 @@ class Engine {
         out_.mixer.master = outVol_;
         mon_.mixer.master = monVol_;
         out_.start(outDev_);
-        if (monDev_.empty()) mon_.stop(); else mon_.start(monDev_);
+        if (monDev_.empty()) { mon_.stop(); mon_.clearError(); } else mon_.start(monDev_);
     }
     std::shared_ptr<Sound> makeSound(const std::string& name, std::vector<int16_t>&& pcm) {
         auto s = std::make_shared<Sound>();
@@ -210,6 +242,8 @@ class Engine {
 public:
     explicit Engine(fs::path base) : base_(std::move(base)), dir_(base_ / "sounds") {}
 
+    std::string dataDir() const { return base_.u8string(); }
+
     void init() {
         std::lock_guard<std::mutex> l(m_);
         fs::create_directories(dir_);
@@ -226,7 +260,7 @@ public:
                 std::fprintf(stderr, "Ignoré : %s (%s)\n", e.path().string().c_str(), err.c_str());
                 continue;
             }
-            std::string name = e.path().stem().u8string();  // UTF-8 (accents corrects sous Windows)
+            std::string name = e.path().stem().u8string();
             sounds_[name] = makeSound(name, std::move(pcm));
         }
         applyOutputsLocked();
@@ -259,21 +293,21 @@ public:
         return true;
     }
 
-    bool addSound(const std::string& rawName, const std::vector<uint8_t>& bytes, std::string& err) {
-        std::string name = sanitizeName(rawName);
-        if (name.empty()) { err = "Nom invalide"; return false; }
-        std::vector<int16_t> pcm;
-        if (!decodeWav(bytes, pcm, err)) return false;
+    // Ajoute un son (PCM stéréo 48 kHz déjà décodé). Renvoie le nom final (suffixe " (2)" si le nom existe déjà).
+    bool addPcm(const std::string& rawName, std::vector<int16_t>&& pcm, std::string& finalName, std::string& err) {
+        std::string base = sanitizeName(rawName);
+        if (base.empty()) base = "son";
+        if (pcm.empty()) { err = "Son vide"; return false; }
         std::lock_guard<std::mutex> l(m_);
-        fs::path p = dir_ / fs::u8path(name + ".wav");
-        {
-            std::ofstream f(p, std::ios::binary | std::ios::trunc);
-            if (!f) { err = "Écriture impossible"; return false; }
-            f.write((const char*)bytes.data(), (std::streamsize)bytes.size());
-        }
-        auto old = sounds_.find(name);
-        if (old != sounds_.end()) stopSound(old->second.get());
+        std::string name = base;
+        for (int i = 2; sounds_.count(name) && i < 1000; ++i) name = base + " (" + std::to_string(i) + ")";
+        auto bytes = encodeWav16(pcm);
+        std::ofstream f(dir_ / fs::u8path(name + ".wav"), std::ios::binary | std::ios::trunc);
+        if (!f) { err = "Écriture impossible dans " + dir_.string(); return false; }
+        f.write((const char*)bytes.data(), (std::streamsize)bytes.size());
+        f.close();
         sounds_[name] = makeSound(name, std::move(pcm));
+        finalName = name;
         return true;
     }
     bool removeSound(const std::string& name) {
@@ -284,54 +318,101 @@ public:
         std::error_code ec;
         fs::remove(dir_ / fs::u8path(name + ".wav"), ec);
         sounds_.erase(it);
+        gains_.erase(name);
+        hotkeys_.erase(name);
+        saveConfigLocked();
         return true;
     }
-    bool setSoundVolume(const std::string& name, float v) {
+    bool setSoundVolume(const std::string& name, float v, bool save = true) {
         std::lock_guard<std::mutex> l(m_);
         auto it = sounds_.find(name);
         if (it == sounds_.end()) return false;
         v = clampf(v, 0.f, 2.f);
         it->second->gain = v;
         gains_[name] = v;
+        if (save) saveConfigLocked();
+        return true;
+    }
+    bool setHotkey(const std::string& name, Hotkey h) {
+        std::lock_guard<std::mutex> l(m_);
+        if (!sounds_.count(name)) return false;
+        if (h.valid()) hotkeys_[name] = h; else hotkeys_.erase(name);
         saveConfigLocked();
         return true;
     }
-    void configure(const std::map<std::string, std::string>& q) {
+    void setStopHotkey(Hotkey h) {
         std::lock_guard<std::mutex> l(m_);
-        bool restart = false;
-        auto f = [&](const char* k, float& dst) {
-            auto it = q.find(k);
-            if (it != q.end()) try { dst = clampf(std::stof(it->second), 0.f, 2.f); } catch (...) {}
-        };
-        f("volume", outVol_);
-        f("monitorVolume", monVol_);
-        if (q.count("output") && q.at("output") != outDev_) { outDev_ = q.at("output"); restart = true; }
-        if (q.count("monitor") && q.at("monitor") != monDev_) { monDev_ = q.at("monitor"); restart = true; }
-        if (restart) applyOutputsLocked();
-        out_.mixer.master = outVol_;
-        mon_.mixer.master = monVol_;
+        stopHk_ = h;
         saveConfigLocked();
+    }
+    void setOutput(const std::string& dev) {
+        std::lock_guard<std::mutex> l(m_);
+        if (dev == outDev_) return;
+        outDev_ = dev;
+        applyOutputsLocked();
+        saveConfigLocked();
+    }
+    void setMonitor(const std::string& dev) {
+        std::lock_guard<std::mutex> l(m_);
+        if (dev == monDev_) return;
+        monDev_ = dev;
+        applyOutputsLocked();
+        saveConfigLocked();
+    }
+    void setOutVolume(float v, bool save = true) {
+        std::lock_guard<std::mutex> l(m_);
+        outVol_ = clampf(v, 0.f, 2.f);
+        out_.mixer.master = outVol_;
+        if (save) saveConfigLocked();
+    }
+    void setMonVolume(float v, bool save = true) {
+        std::lock_guard<std::mutex> l(m_);
+        monVol_ = clampf(v, 0.f, 2.f);
+        mon_.mixer.master = monVol_;
+        if (save) saveConfigLocked();
+    }
+
+    std::vector<SoundInfo> list() {
+        std::lock_guard<std::mutex> l(m_);
+        std::vector<SoundInfo> v;
+        for (auto& kv : sounds_) {
+            SoundInfo i;
+            i.name = kv.first;
+            i.seconds = kv.second->seconds();
+            i.volume = kv.second->gain.load();
+            i.playing = out_.mixer.isPlaying(kv.second.get()) || mon_.mixer.isPlaying(kv.second.get());
+            auto h = hotkeys_.find(kv.first);
+            if (h != hotkeys_.end()) i.hk = h->second;
+            v.push_back(std::move(i));
+        }
+        return v;
+    }
+    Settings settings() {
+        std::lock_guard<std::mutex> l(m_);
+        Settings s;
+        s.outDev = outDev_; s.monDev = monDev_; s.outVol = outVol_; s.monVol = monVol_;
+        s.outErr = out_.error(); s.monErr = mon_.error();
+        s.outRunning = out_.running(); s.monRunning = mon_.running();
+        s.stopHk = stopHk_;
+        return s;
     }
 
     std::string stateJson() {
-        std::lock_guard<std::mutex> l(m_);
+        auto sounds = list();
+        auto st = settings();
         std::ostringstream o;
         o << "{\"sounds\":[";
-        bool first = true;
-        for (auto& kv : sounds_) {
-            if (!first) o << ",";
-            first = false;
-            bool pl = out_.mixer.isPlaying(kv.second.get()) || mon_.mixer.isPlaying(kv.second.get());
-            o << "{\"name\":" << jstr(kv.first) << ",\"seconds\":" << kv.second->seconds()
-              << ",\"volume\":" << kv.second->gain.load() << ",\"playing\":" << (pl ? "true" : "false") << "}";
+        for (size_t i = 0; i < sounds.size(); ++i) {
+            if (i) o << ",";
+            o << "{\"name\":" << jstr(sounds[i].name) << ",\"seconds\":" << sounds[i].seconds << ",\"volume\":" << sounds[i].volume
+              << ",\"playing\":" << (sounds[i].playing ? "true" : "false") << "}";
         }
         o << "],\"devices\":[";
         auto devs = listAudioDevices();
         for (size_t i = 0; i < devs.size(); ++i) o << (i ? "," : "") << jstr(devs[i]);
-        o << "],\"output\":{\"device\":" << jstr(outDev_) << ",\"volume\":" << outVol_
-          << ",\"running\":" << (out_.running() ? "true" : "false") << ",\"error\":" << jstr(out_.error()) << "}"
-          << ",\"monitor\":{\"device\":" << jstr(monDev_) << ",\"volume\":" << monVol_
-          << ",\"running\":" << (mon_.running() ? "true" : "false") << ",\"error\":" << jstr(mon_.error()) << "}}";
+        o << "],\"output\":{\"device\":" << jstr(st.outDev) << ",\"volume\":" << st.outVol << ",\"running\":" << (st.outRunning ? "true" : "false")
+          << ",\"error\":" << jstr(st.outErr) << "},\"monitor\":{\"device\":" << jstr(st.monDev) << ",\"volume\":" << st.monVol
+          << ",\"running\":" << (st.monRunning ? "true" : "false") << ",\"error\":" << jstr(st.monErr) << "}}";
         return o.str();
     }
 };

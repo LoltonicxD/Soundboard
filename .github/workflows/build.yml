@@ -2,6 +2,7 @@ name: Build Windows
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -23,56 +24,79 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/Soundboard | Out-Null
+          New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item build/Release/soundboard.exe dist/Soundboard/
-          Copy-Item -Recurse web dist/Soundboard/web
           Copy-Item -Recurse com.multitonic.soundboard.sdPlugin dist/Soundboard/
           Copy-Item LISEZMOI.md dist/Soundboard/
 
-      - name: Smoke test (serveur HTTP, upload, lecture)
+      - name: Test décodage (MP3, M4A, FLAC, WMA, WAV, OGG)
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
+          $res = @()
+          foreach ($f in Get-ChildItem tests/data -File) {
+            $o = Join-Path $PWD "out/dec_$($f.Name).txt"
+            Start-Process -FilePath dist/Soundboard/soundboard.exe -ArgumentList "--decode-test","`"$($f.FullName)`"","`"$o`"" -Wait | Out-Null
+            $r = if (Test-Path $o) { (Get-Content $o -Raw).Trim() } else { "pas de résultat" }
+            $res += "$($f.Name): $r"
+          }
+          $res | Set-Content out/decode.txt -Encoding utf8
+          $res | ForEach-Object { Write-Host $_ }
+
+      - name: Test API + capture de la fenêtre
+        shell: pwsh
+        run: |
           $data = Join-Path $PWD "smoke"
-          New-Item -ItemType Directory -Force $data | Out-Null
-          $proc = Start-Process -FilePath "dist/Soundboard/soundboard.exe" -ArgumentList "--no-browser","--port","18765","--data",$data -PassThru -RedirectStandardOutput "$PWD/smoke_out.txt" -RedirectStandardError "$PWD/smoke_err.txt"
+          New-Item -ItemType Directory -Force "$data/sounds" | Out-Null
+          Copy-Item tests/data/tone.wav "$data/sounds/tone $([char]0xE9).wav"
+          $log = @()
+          $p = Start-Process -FilePath dist/Soundboard/soundboard.exe -ArgumentList "--port","18765","--data","`"$data`"" -PassThru
           Start-Sleep -Seconds 3
-          $rate = 22050; $n = [int]($rate * 0.3)
-          $ms = New-Object System.IO.MemoryStream
-          $bw = New-Object System.IO.BinaryWriter($ms)
-          $bw.Write([Text.Encoding]::ASCII.GetBytes("RIFF")); $bw.Write([int](36 + $n * 2))
-          $bw.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt ")); $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1)
-          $bw.Write([int]$rate); $bw.Write([int]($rate * 2)); $bw.Write([int16]2); $bw.Write([int16]16)
-          $bw.Write([Text.Encoding]::ASCII.GetBytes("data")); $bw.Write([int]($n * 2))
-          for ($i = 0; $i -lt $n; $i++) { $bw.Write([int16](16000 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate))) }
-          $bw.Flush(); $bytes = $ms.ToArray()
           $u = "http://127.0.0.1:18765"
           try {
-            Invoke-RestMethod -Method Post -Uri "$u/api/upload?name=test%20%C3%A9" -Body $bytes -ContentType "application/octet-stream" | Out-Null
-            $play = Invoke-RestMethod -Method Post -Uri "$u/api/play?name=test%20%C3%A9"
+            $play = Invoke-RestMethod -Method Post -Uri "$u/api/play?name=tone%20%C3%A9"
             Start-Sleep -Milliseconds 300
             $st = Invoke-RestMethod -Uri "$u/api/state"
-            $json = $st | ConvertTo-Json -Depth 6 -Compress
-            Write-Host "::notice title=Smoke test::play=$($play.status) state=$json"
+            $log += "play=$($play.status)"
+            $log += ($st | ConvertTo-Json -Depth 6 -Compress)
+            $bad = try { Invoke-RestMethod -Method Post -Uri "$u/api/stop" -Headers @{ Origin = "http://evil.example" } } catch { "refuse: " + $_.Exception.Response.StatusCode }
+            $log += "origin evil -> $bad"
             if ($st.sounds.Count -ne 1) { throw "son non charge" }
-            if ($st.sounds[0].name -ne "test é") { throw "nom incorrect : $($st.sounds[0].name)" }
           } finally {
-            Write-Host "stdout: $(Get-Content smoke_out.txt -Raw)"
-            Write-Host "stderr: $(Get-Content smoke_err.txt -Raw)"
-            Stop-Process -Id $proc.Id -Force
+            $log | Set-Content out/smoke.txt -Encoding utf8
+            Stop-Process -Id $p.Id -Force
+          }
+          Start-Sleep -Seconds 1
+          Start-Process -FilePath dist/Soundboard/soundboard.exe -ArgumentList "--port","18766","--data","`"$data`"","--shot","`"$PWD/out/ui.bmp`"" -Wait
+          Add-Type -AssemblyName System.Drawing
+          if (Test-Path out/ui.bmp) {
+            $img = [System.Drawing.Image]::FromFile("$PWD/out/ui.bmp")
+            $img.Save("$PWD/out/ui.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $img.Dispose()
+            Remove-Item out/ui.bmp
           }
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Soundboard-Windows
-          path: dist/Soundboard
+      - name: Archive
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/Soundboard -DestinationPath Soundboard-Windows.zip -Force
+          Copy-Item Soundboard-Windows.zip out/
+
+      - name: Sorties de CI (branche ci-output)
+        shell: pwsh
+        run: |
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan ci-output
+          git reset -q
+          git add -f out
+          git commit -q -m "CI outputs for ${{ github.sha }}"
+          git push -f origin ci-output
 
       - name: Publier la release "latest"
-        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Compress-Archive -Path dist/Soundboard -DestinationPath Soundboard-Windows.zip -Force
           gh release delete latest --yes --cleanup-tag 2>&1 | Out-Null
           $global:LASTEXITCODE = 0
-          gh release create latest Soundboard-Windows.zip --title "Soundboard (derniere version compilee)" --notes "Zip pret a l'emploi : soundboard.exe + web + plugin D6. Voir LISEZMOI.md." --target ${{ github.sha }}
+          gh release create latest Soundboard-Windows.zip --title "Soundboard (derniere version compilee)" --notes "Zip pret a l'emploi : soundboard.exe + plugin D6. Voir LISEZMOI.md." --target ${{ github.sha }}

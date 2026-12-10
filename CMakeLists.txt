@@ -10,14 +10,14 @@ endif()
 find_package(Threads REQUIRED)
 
 if(WIN32)
-  add_executable(soundboard src/main.cpp src/audio_win.cpp)
-  target_compile_definitions(soundboard PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WINSOCK_DEPRECATED_NO_WARNINGS)
-  target_link_libraries(soundboard PRIVATE winmm ws2_32)
+  add_executable(soundboard WIN32 src/main_win.cpp src/audio_win.cpp src/mf_decode.cpp)
+  target_compile_definitions(soundboard PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WINSOCK_DEPRECATED_NO_WARNINGS)
+  target_link_libraries(soundboard PRIVATE winmm ws2_32 comctl32 comdlg32 shell32 ole32 user32 gdi32 mfplat mfreadwrite mfuuid)
+  if(MSVC)
+    target_compile_options(soundboard PRIVATE /W3 /utf-8)
+  endif()
 else()
-  add_executable(soundboard src/main.cpp src/audio_file.cpp)
+  # Version de test sans fenêtre (sortie audio vers fichier)
+  add_executable(soundboard src/main_headless.cpp src/audio_file.cpp)
 endif()
 target_link_libraries(soundboard PRIVATE Threads::Threads)
-
-# L'interface web est copiée à côté de l'exécutable
-add_custom_command(TARGET soundboard POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:soundboard>/web)
