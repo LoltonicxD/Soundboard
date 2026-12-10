@@ -78,8 +78,12 @@ jobs:
       - name: Archive
         shell: pwsh
         run: |
+          Compress-Archive -Path com.multitonic.soundboard.sdPlugin -DestinationPath Soundboard-D6.zip -Force
+          Rename-Item Soundboard-D6.zip Soundboard-D6.streamDeckPlugin
+          Copy-Item Soundboard-D6.streamDeckPlugin dist/Soundboard/
           Compress-Archive -Path dist/Soundboard -DestinationPath Soundboard-Windows.zip -Force
           Copy-Item Soundboard-Windows.zip out/
+          Copy-Item Soundboard-D6.streamDeckPlugin out/
 
       - name: Sorties de CI (branche ci-output)
         shell: pwsh
@@ -99,4 +103,4 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag 2>&1 | Out-Null
           $global:LASTEXITCODE = 0
-          gh release create latest Soundboard-Windows.zip --title "Soundboard (derniere version compilee)" --notes "Zip pret a l'emploi : soundboard.exe + plugin D6. Voir LISEZMOI.md." --target ${{ github.sha }}
+          gh release create latest Soundboard-Windows.zip Soundboard-D6.streamDeckPlugin --title "Soundboard (derniere version compilee)" --notes "Zip pret a l'emploi : soundboard.exe + plugin D6. Voir LISEZMOI.md." --target ${{ github.sha }}
