@@ -1,0 +1,45 @@
+{
+  "SDKVersion": 2,
+  "Name": "Soundboard Multitonic",
+  "Version": "1.0.0.0",
+  "Author": "Multitonic",
+  "Description": "Joue un son du logiciel Soundboard (envoyé dans ton micro) depuis une touche du D6.",
+  "Icon": "imgs/plugin",
+  "Category": "Soundboard",
+  "CategoryIcon": "imgs/plugin",
+  "URL": "",
+  "CodePath": "bin/plugin.js",
+  "Nodejs": {
+    "Version": "20",
+    "Debug": "disabled"
+  },
+  "OS": [
+    { "Platform": "windows", "MinimumVersion": "10" },
+    { "Platform": "mac", "MinimumVersion": "11" }
+  ],
+  "Software": { "MinimumVersion": "6.4" },
+  "Actions": [
+    {
+      "Name": "Jouer un son",
+      "UUID": "com.multitonic.soundboard.play",
+      "Icon": "imgs/play",
+      "Tooltip": "Joue un son du Soundboard",
+      "PropertyInspectorPath": "ui/inspector.html",
+      "SupportedInMultiActions": true,
+      "States": [
+        { "Image": "imgs/key-play", "TitleAlignment": "bottom", "FontSize": "12" }
+      ]
+    },
+    {
+      "Name": "Tout arrêter",
+      "UUID": "com.multitonic.soundboard.stop",
+      "Icon": "imgs/stop",
+      "Tooltip": "Coupe tous les sons en cours",
+      "PropertyInspectorPath": "ui/inspector.html",
+      "SupportedInMultiActions": true,
+      "States": [
+        { "Image": "imgs/key-stop", "Title": "STOP", "TitleAlignment": "bottom", "FontSize": "12" }
+      ]
+    }
+  ]
+}

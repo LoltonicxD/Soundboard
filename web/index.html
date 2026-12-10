@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundboard</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Soundboard</h1>
+  <div class="spacer"></div>
+  <button id="stopAll" class="danger">Tout arrêter</button>
+  <label class="btn primary">Ajouter des sons<input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a,.flac" multiple hidden></label>
+</header>
+
+<section id="settings">
+  <div class="field">
+    <label for="output">Sortie vers le micro</label>
+    <select id="output"></select>
+    <div class="vol"><span>Volume</span><input id="outVol" type="range" min="0" max="150" value="100"><span id="outVolV">100%</span></div>
+    <div id="outErr" class="err"></div>
+  </div>
+  <div class="field">
+    <label for="monitor">Retour casque (pour t'entendre)</label>
+    <select id="monitor"></select>
+    <div class="vol"><span>Volume</span><input id="monVol" type="range" min="0" max="150" value="100"><span id="monVolV">100%</span></div>
+    <div id="monErr" class="err"></div>
+  </div>
+</section>
+
+<div id="drop">Dépose des fichiers audio ici (WAV, MP3, OGG, M4A, FLAC…)</div>
+<div id="status"></div>
+<main id="grid"></main>
+
+<script src="/app.js"></script>
+</body>
+</html>

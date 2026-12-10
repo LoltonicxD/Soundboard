@@ -1,0 +1,31 @@
+name: Build Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Soundboard | Out-Null
+          Copy-Item build/Release/soundboard.exe dist/Soundboard/
+          Copy-Item -Recurse web dist/Soundboard/web
+          Copy-Item -Recurse com.multitonic.soundboard.sdPlugin dist/Soundboard/
+          Copy-Item LISEZMOI.md dist/Soundboard/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Soundboard-Windows
+          path: dist/Soundboard

@@ -1,0 +1,4 @@
+build/
+test_out_*.wav
+sounds/
+soundboard.cfg

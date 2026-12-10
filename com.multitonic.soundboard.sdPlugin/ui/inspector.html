@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Soundboard</title>
+<style>
+  body { font-family: sans-serif; background: #2d2d2d; color: #d8d8d8; margin: 0; padding: 12px; font-size: 13px; }
+  label { display: block; margin: 10px 0 3px; color: #9a9a9a; }
+  input, select { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #fff; border: 1px solid #444; border-radius: 3px; padding: 6px; }
+  button { margin-top: 8px; background: #444; color: #fff; border: 0; border-radius: 3px; padding: 6px 10px; cursor: pointer; }
+  .hint { color: #8a8a8a; font-size: 11px; margin-top: 10px; line-height: 1.4; }
+  .err { color: #ff7b7b; font-size: 12px; margin-top: 6px; }
+  #playOnly { display: none; }
+</style>
+</head>
+<body>
+  <div id="playOnly">
+    <label for="sound">Son</label>
+    <select id="sound"></select>
+    <button id="refresh" type="button">Actualiser la liste</button>
+    <div id="err" class="err"></div>
+
+    <label for="mode">Si on appuie pendant que le son joue</label>
+    <select id="mode">
+      <option value="restart">Le relancer depuis le début</option>
+      <option value="toggle">L'arrêter (bouton play/stop)</option>
+      <option value="play">Le superposer</option>
+    </select>
+
+    <label for="label">Titre de la touche (facultatif)</label>
+    <input id="label" placeholder="Par défaut : nom du son">
+  </div>
+
+  <label for="port">Port du logiciel Soundboard</label>
+  <input id="port" placeholder="8765">
+
+<script>
+let ws = null, uuid = null, settings = {}, action = "";
+const $ = (id) => document.getElementById(id);
+
+function connectElgatoStreamDeckSocket(inPort, inUUID, inRegisterEvent, inInfo, inActionInfo) {
+  uuid = inUUID;
+  let info = {};
+  try { info = JSON.parse(inActionInfo); } catch (e) {}
+  action = info.action || "";
+  settings = (info.payload && info.payload.settings) || {};
+  $("port").value = settings.port || "";
+  $("label").value = settings.label || "";
+  $("mode").value = settings.mode || "restart";
+  if (action === "com.multitonic.soundboard.play") { $("playOnly").style.display = "block"; loadSounds(); }
+
+  ws = new WebSocket("ws://127.0.0.1:" + inPort);
+  ws.onopen = () => ws.send(JSON.stringify({ event: inRegisterEvent, uuid: inUUID }));
+}
+
+function save() {
+  settings.port = $("port").value;
+  settings.label = $("label").value;
+  settings.mode = $("mode").value;
+  settings.sound = $("sound").value;
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ event: "setSettings", context: uuid, payload: settings }));
+}
+
+async function loadSounds() {
+  const sel = $("sound");
+  const port = parseInt($("port").value, 10) || 8765;
+  $("err").textContent = "";
+  try {
+    const st = await (await fetch("http://127.0.0.1:" + port + "/api/state")).json();
+    sel.innerHTML = "";
+    const names = st.sounds.map((s) => s.name);
+    if (settings.sound && !names.includes(settings.sound)) names.unshift(settings.sound);
+    for (const n of names) { const o = document.createElement("option"); o.value = n; o.textContent = n; sel.appendChild(o); }
+    sel.value = settings.sound || (names[0] || "");
+    if (!settings.sound && names.length) save();
+  } catch (e) {
+    $("err").textContent = "Soundboard injoignable : lance le logiciel puis clique sur Actualiser.";
+    if (settings.sound) sel.innerHTML = '<option>' + settings.sound.replace(/[<&]/g, "") + '</option>';
+  }
+}
+
+["port", "label", "mode", "sound"].forEach((id) => $(id).addEventListener("input", save));
+$("port").addEventListener("change", () => { if (action === "com.multitonic.soundboard.play") loadSounds(); });
+$("refresh").addEventListener("click", () => loadSounds());
+</script>
+</body>
+</html>
