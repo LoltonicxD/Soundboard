@@ -1,0 +1,6 @@
+tone.wav: OK 1.000000 s
+tone440.mp3: OK 1.059042 s
+tone550.wma: OK 0.975229 s
+tone660.flac: OK 1.000000 s
+tone770.ogg: ECHEC Fichier illisible ou format non géré (code 0xC00D36C4)
+tone880.m4a: OK 1.044896 s

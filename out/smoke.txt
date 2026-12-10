@@ -1,0 +1,3 @@
+play=started
+{"sounds":[{"name":"tone é","seconds":1,"volume":1,"playing":false}],"devices":[],"output":{"device":"","volume":1,"running":false,"error":"waveOutOpen a échoué (code 2)"},"monitor":{"device":"","volume":1,"running":false,"error":""}}
+origin evil -> refuse: Forbidden

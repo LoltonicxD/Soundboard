@@ -1,0 +1,1 @@
+ECHEC Fichier illisible ou format non géré (code 0xC00D36C4)
